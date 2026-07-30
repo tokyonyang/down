@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 
@@ -602,7 +603,15 @@ function release() {
 /* 봇                                                                  */
 /* ------------------------------------------------------------------ */
 
-const bot = new Telegraf(BOT_TOKEN, { handlerTimeout: 900000 });
+// node-fetch(텔레그래프가 내부적으로 사용)가 --dns-result-order=ipv4first CLI 플래그를
+// 항상 따르지는 않아, 일부 서버에서 IPv6 라우팅이 막혀 있으면 ETIMEDOUT이 반복될 수 있다.
+// 텔레그램 API로 나가는 연결 자체를 IPv4로 고정해서 이 문제를 근본적으로 피한다.
+const telegramAgent = new https.Agent({ family: 4, keepAlive: true });
+
+const bot = new Telegraf(BOT_TOKEN, {
+  handlerTimeout: 900000,
+  telegram: { agent: telegramAgent },
+});
 
 function isAllowedUser(ctx) {
   if (ALLOWED_USER_IDS.length === 0) return true;
