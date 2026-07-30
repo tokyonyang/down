@@ -821,27 +821,44 @@ app.get("/", (_, res) => res.send("clipgrab telegram bot is running"));
 app.get("/health", (_, res) => res.json({ ok: true, running, waiting: waiting.length }));
 const server = app.listen(PORT, () => console.log(`Health server listening on ${PORT}`));
 
+async function launchWithRetry(maxAttempts = 4, delayMs = 4000) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await bot.launch({ dropPendingUpdates: true });
+      return;
+    } catch (error) {
+      const msg = String(error?.message || error);
+
+      if (msg.includes("409")) {
+        console.error(
+          "409 Conflict: 같은 토큰으로 다른 인스턴스가 이미 폴링 중입니다. 이전 배포 또는 로컬 실행을 종료해 주세요."
+        );
+        process.exit(1);
+      }
+
+      console.error(`봇 시작 실패 (시도 ${attempt}/${maxAttempts}):`, msg);
+      // fetch 구현체마다 실제 원인이 다른 자리에 담긴다 (.cause, .code, .errno, .type 등).
+      // 어디에 있든 놓치지 않도록 에러 객체 전체와 주요 필드를 모두 찍는다.
+      console.error("상세 원인 (code):", error?.code ?? error?.cause?.code ?? "없음");
+      console.error("상세 원인 (errno):", error?.errno ?? error?.cause?.errno ?? "없음");
+      console.error("상세 원인 (type):", error?.type ?? "없음");
+      console.error("전체 에러 객체:", error);
+
+      if (attempt === maxAttempts) {
+        console.error("최대 재시도 횟수를 넘겨 종료합니다. systemd가 프로세스를 재시작합니다.");
+        process.exit(1);
+      }
+
+      console.log(`${delayMs / 1000}초 후 재시도합니다...`);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
 (async () => {
   await updateYtDlp();
   await logYtDlpVersion();
-
-  try {
-    await bot.launch({ dropPendingUpdates: true });
-  } catch (error) {
-    const msg = String(error?.message || error);
-    const cause = error?.cause ? String(error.cause?.message || error.cause) : null;
-    const causeCode = error?.cause?.code ? ` (code: ${error.cause.code})` : "";
-
-    if (msg.includes("409")) {
-      console.error(
-        "409 Conflict: 같은 토큰으로 다른 인스턴스가 이미 폴링 중입니다. 이전 배포 또는 로컬 실행을 종료해 주세요."
-      );
-    } else {
-      console.error("봇 시작 실패:", msg);
-      if (cause) console.error("상세 원인:", cause + causeCode);
-    }
-    process.exit(1);
-  }
+  await launchWithRetry();
 })();
 
 console.log("Telegram bot starting");
