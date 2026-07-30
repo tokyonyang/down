@@ -829,12 +829,16 @@ const server = app.listen(PORT, () => console.log(`Health server listening on ${
     await bot.launch({ dropPendingUpdates: true });
   } catch (error) {
     const msg = String(error?.message || error);
+    const cause = error?.cause ? String(error.cause?.message || error.cause) : null;
+    const causeCode = error?.cause?.code ? ` (code: ${error.cause.code})` : "";
+
     if (msg.includes("409")) {
       console.error(
         "409 Conflict: 같은 토큰으로 다른 인스턴스가 이미 폴링 중입니다. 이전 배포 또는 로컬 실행을 종료해 주세요."
       );
     } else {
       console.error("봇 시작 실패:", msg);
+      if (cause) console.error("상세 원인:", cause + causeCode);
     }
     process.exit(1);
   }
