@@ -291,7 +291,6 @@ function baseArgs(platform) {
     "--no-playlist",
     "--no-progress",
     "--no-warnings",
-    "--no-call-home",
     "--socket-timeout", "20",
     "--retries", "5",
     "--fragment-retries", "10",
