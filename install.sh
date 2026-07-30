@@ -86,6 +86,7 @@ mkdir -p "$APP_DIR"
 log "봇 소스 배치"
 if [[ -n "$REPO_URL" ]]; then
   if [[ -d "$APP_DIR/.git" ]]; then
+    git config --global --add safe.directory "$APP_DIR"
     git -C "$APP_DIR" pull --ff-only
   else
     git clone --depth 1 "$REPO_URL" "$APP_DIR.tmp"

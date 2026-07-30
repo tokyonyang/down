@@ -15,6 +15,10 @@ fi
 
 cd "$APP_DIR"
 
+# root로 실행되지만 폴더 소유자는 서비스 계정이라, git이 안전을 위해
+# 이 경로를 신뢰할 수 있는 디렉터리로 등록해줘야 pull이 거부되지 않는다.
+git config --global --add safe.directory "$APP_DIR"
+
 if [[ -d .git ]]; then
   echo "▶ git pull"
   git pull --ff-only
