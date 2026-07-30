@@ -292,6 +292,10 @@ function baseArgs(platform) {
     "--no-playlist",
     "--no-progress",
     "--no-warnings",
+    // yt-dlp는 기본으로 Deno만 자동 인식한다. Node가 설치돼 있어도 명시하지 않으면
+    // "JS runtimes: none" 상태가 되어 n-challenge 해석에 실패하고 포맷이 누락된다.
+    // 이 봇을 실행 중인 Node 인터프리터 경로를 그대로 넘겨 별도 설치 없이 해결한다.
+    "--js-runtimes", `node:${process.execPath}`,
     "--socket-timeout", "20",
     "--retries", "5",
     "--fragment-retries", "10",
