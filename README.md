@@ -1,109 +1,123 @@
-# Clipgrab Telegram Bot
+# Clipgrab Telegram Bot v2
 
-YouTube Shorts, Instagram Reels, Threads, X/Twitter 링크를 텔레그램 봇에게 보내면 mp4 파일로 다시 보내주는 봇입니다.
+YouTube / Shorts, Instagram / Reels, Threads, X 링크를 텔레그램 봇에 보내면 mp4로 돌려줍니다.
 
-## 지원 링크
+기존 v1에서 오류가 반복됐던 원인을 수정한 버전입니다.
 
-- YouTube / YouTube Shorts
-- Instagram / Reels
-- Threads
-- X / Twitter
+---
 
-비공개 게시물, 로그인 필요한 게시물, 너무 긴 영상은 실패할 수 있습니다.
+## v1에서 오류가 났던 이유
 
-## 가장 쉬운 사용 흐름
+### 1. YouTube에 모바일 User-Agent를 강제로 붙였다 (가장 큰 원인)
 
-1. Telegram에서 BotFather로 봇 생성
-2. 봇 토큰 복사
-3. 이 프로젝트를 GitHub에 업로드
-4. Railway 또는 Render에서 배포
-5. 환경변수 `TELEGRAM_BOT_TOKEN` 입력
-6. 텔레그램에서 봇에게 링크 전송
+v1은 모든 플랫폼에 iPhone Safari UA를 붙였습니다.
 
-## BotFather에서 봇 만들기
-
-Telegram에서 `@BotFather` 검색 후 아래 순서로 진행합니다.
-
-```txt
-/newbot
-봇 이름 입력
-봇 username 입력: 예) my_clipgrab_bot
+```js
+"--user-agent", YT_DLP_USER_AGENT   // 전체 적용
 ```
 
-마지막에 나오는 토큰을 복사해서 서버 환경변수 `TELEGRAM_BOT_TOKEN`에 넣으면 됩니다.
+yt-dlp는 YouTube에서 어떤 플레이어 클라이언트로 요청하는지에 맞춰 헤더를 스스로 맞춥니다.
+여기에 외부에서 아이폰 UA를 덮어쓰면 클라이언트와 헤더가 어긋나서
+`HTTP Error 403`, `Requested format is not available`, 재생 불가 파일이 나옵니다.
 
-## 내 Telegram user ID 확인
+v2는 YouTube에는 UA를 건드리지 않고, Instagram / Threads / X에만 적용합니다.
 
-배포 후 봇에게 아래 명령어를 보냅니다.
+### 2. 임시 폴더 전체를 스캔해서 조각 파일을 골랐다
 
-```txt
-/id
+```js
+fs.readdirSync(os.tmpdir()).find((name) => name.startsWith(id));
 ```
 
-봇이 알려주는 숫자를 `ALLOWED_TELEGRAM_USER_IDS`에 넣으면 본인만 사용할 수 있습니다.
+병합 전 조각 파일(`<id>.f399.mp4`, `<id>.f140.m4a`)이 남아 있을 때
+`find`는 먼저 발견한 것을 반환합니다. 즉 **음성 없는 영상**이나 **소리만 있는 파일**이 전송됩니다.
 
-예:
+v2는 작업마다 전용 폴더를 만들고, 조각 파일을 뒤로 미루는 정렬로 병합 결과만 고릅니다.
+(이 동작은 테스트로 검증했습니다.)
 
-```txt
-ALLOWED_TELEGRAM_USER_IDS=123456789
-```
+### 3. `--max-filesize` 초과 시 "파일을 찾지 못했어요"로 표시됐다
 
-여러 명을 허용하려면 쉼표로 구분합니다.
+yt-dlp는 용량 초과 시 **종료 코드 0으로 정상 종료**합니다. 파일만 없습니다.
+그래서 v1은 원인을 알 수 없는 메시지를 냈습니다.
 
-```txt
-ALLOWED_TELEGRAM_USER_IDS=123456789,987654321
-```
+v2는 stdout/stderr를 검사해 용량 초과와 길이 초과를 구분하고,
+49MB를 넘으면 ffmpeg로 자동 압축해서 보냅니다.
 
-비워두면 누구나 봇을 사용할 수 있으므로 공개 배포 시에는 권장하지 않습니다.
+### 4. 같은 링크를 두 번 요청해서 429를 유발했다
 
-## 로컬 실행
+v1은 `-J`로 정보를 받고, 다시 다운로드했습니다. 요청이 2배입니다.
+Instagram과 X는 이 정도로도 요청 제한에 걸립니다.
 
-### 준비물
+v2는 `--write-info-json`으로 **한 번만** 요청합니다.
+길이 제한도 `--match-filter`로 yt-dlp가 직접 판단합니다.
 
-- Node.js 20 이상
-- Python 3
-- yt-dlp
-- ffmpeg
+### 5. 동시 실행 제한이 없었다
 
-설치 예시:
+링크를 여러 개 붙여 보내면 다운로드와 인코딩이 동시에 돌아
+무료 티어에서 메모리 초과로 컨테이너가 죽습니다. v2는 순차 처리합니다.
+
+### 6. 그 외
+
+- 코덱이 VP9/AV1이면 텔레그램에서 재생이 안 되는 경우 → H.264/AAC로 변환
+- `?igsh=`, `?si=` 같은 추적 파라미터가 추출 실패를 유발 → 자동 제거
+- `t.co` 단축 링크 미지원 → 리다이렉트 해석 추가
+- SIGTERM 처리 미흡으로 재배포 시 `409 Conflict` → tini + graceful shutdown
+- Threads는 yt-dlp 지원이 불안정 → HTML에서 직접 찾는 폴백 추가
+
+---
+
+## 배포
+
+### Railway / Render (Docker)
+
+1. 이 폴더를 GitHub 저장소에 올립니다.
+2. Railway 또는 Render에서 저장소를 연결합니다. Dockerfile을 자동으로 인식합니다.
+3. 환경변수에 `TELEGRAM_BOT_TOKEN`, `ALLOWED_TELEGRAM_USER_IDS`를 넣습니다.
+4. 텔레그램에서 봇에게 `/diag`를 보내 상태를 확인합니다.
+
+Render 무료 플랜은 유휴 상태에서 인스턴스를 내립니다. 폴링 방식 봇에는 유료 플랜이나 Railway가 맞습니다.
+
+### 로컬 실행
 
 ```bash
-python -m pip install -U yt-dlp
-```
-
-### 실행
-
-```bash
+python -m pip install -U --pre "yt-dlp[default]"   # ffmpeg는 별도 설치
 npm install
-cp .env.example .env
-# .env 안에 TELEGRAM_BOT_TOKEN 입력
+cp .env.example .env      # 토큰 입력
 npm start
 ```
 
-## Docker 배포
+---
 
-이 프로젝트는 `Dockerfile`을 포함하고 있습니다.
-Docker 기반 배포를 사용하면 서버에 자동으로 아래가 설치됩니다.
+## 오류별 대응표
 
-- Node.js
-- Python
-- yt-dlp
-- ffmpeg
+| 봇이 보내는 메시지 | 실제 원인 | 조치 |
+|---|---|---|
+| YouTube가 서버 IP를 봇으로 판단했습니다 | 클라우드 IP 차단 | `COOKIES_YOUTUBE_B64` 설정. 또는 `EXTRACTOR_ARGS_YOUTUBE=youtube:player_client=tv` 시도 |
+| 로그인을 요구합니다 | Instagram/X는 대부분 로그인 필요 | `COOKIES_INSTAGRAM_B64` / `COOKIES_X_B64` 설정 |
+| 요청 제한에 걸렸습니다 | 429 | 5~10분 대기. `MAX_CONCURRENT=1` 유지 |
+| 서버 접근을 차단했습니다 | 403 | 쿠키 갱신. 쿠키는 며칠 단위로 만료됩니다 |
+| 영상이 포함되지 않은 게시물이거나… | 추출기 구버전 | `YT_DLP_UPDATE_ON_BOOT=1` 후 재시작, 또는 재배포 |
+| 압축해도 49MB 아래로… | 긴 영상 | `MAX_DURATION_SEC`를 줄이거나 짧은 영상만 사용 |
+| 지원되지 않는 링크 형식입니다 | 공유용 단축 링크 | 원본 게시물 주소로 다시 시도 |
+| 서버에 yt-dlp가 설치되어 있지 않습니다 | 빌드 실패 | Docker 배포인지 확인. Nixpacks면 Dockerfile 인식 강제 |
 
-Railway/Render에서 GitHub 저장소를 연결하고, 환경변수만 입력하면 됩니다.
+`/diag`를 보내면 yt-dlp 버전, ffmpeg 여부, 쿠키 적용 상태, 현재 큐를 확인할 수 있습니다.
+`DEBUG_TELEGRAM_USER_IDS`에 본인 ID를 넣으면 원본 오류 스택도 함께 받습니다.
 
-## 환경변수
+---
 
-| 이름 | 필수 | 설명 |
-|---|---:|---|
-| `TELEGRAM_BOT_TOKEN` | 필수 | BotFather에서 받은 봇 토큰 |
-| `ALLOWED_TELEGRAM_USER_IDS` | 선택 | 허용할 텔레그램 사용자 ID. 쉼표로 여러 명 입력 가능 |
-| `MAX_FILE_SIZE_MB` | 선택 | 기본 48. 너무 큰 파일 전송 방지 |
-| `DOWNLOAD_TIMEOUT_MS` | 선택 | 기본 180000. 다운로드 제한 시간 |
+## 쿠키에 대해
 
-## 주의사항
+쿠키는 본인 계정의 로그인 정보입니다. 다음을 유의하세요.
 
-- 공개 URL로 운영하면 다른 사람이 봇을 악용할 수 있습니다. 가능하면 `ALLOWED_TELEGRAM_USER_IDS`를 꼭 설정하세요.
-- 플랫폼 구조 변경으로 다운로드가 갑자기 실패할 수 있습니다. 이 경우 yt-dlp 업데이트가 필요합니다.
-- Threads는 yt-dlp 공식 지원 상태가 변동될 수 있어, 공개 게시물이라도 일부 링크는 실패할 수 있습니다. 실패하면 `yt-dlp -U` 또는 Docker 이미지 재배포로 최신 버전을 받아보세요.
-- 타인의 콘텐츠를 무단 재배포하는 용도로 사용하면 안 됩니다.
+- 브라우저 확장으로 `cookies.txt`를 내려받아 base64로 넣습니다.
+- 유효기간이 짧습니다. 며칠~몇 주 단위로 다시 넣어야 합니다.
+- 자동화 트래픽으로 계정이 제한될 수 있습니다. 주 계정 대신 별도 계정을 권장합니다.
+- 쿠키를 넣은 저장소는 절대 공개하지 마세요. `.env`는 `.gitignore`에 포함되어 있습니다.
+
+---
+
+## 주의
+
+- `ALLOWED_TELEGRAM_USER_IDS`를 비워두면 링크를 아는 누구나 봇을 사용합니다. 반드시 설정하세요.
+- 개인 감상 범위를 벗어나 타인의 콘텐츠를 재업로드·재배포하는 용도로 쓰면 저작권 문제가 생깁니다.
+- 각 플랫폼 이용약관은 자동 다운로드를 제한하는 경우가 있습니다. 계정 제한 위험은 본인 책임입니다.
