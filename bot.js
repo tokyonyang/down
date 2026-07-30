@@ -78,11 +78,31 @@ function writeCookieFile(name, b64) {
   }
 }
 
+// base64 환경변수 (systemd 인자 길이 제한에 걸릴 수 있어 긴 쿠키는 파일 경로 방식을 권장)
 writeCookieFile("default", process.env.YT_DLP_COOKIES_B64);
 writeCookieFile("youtube", process.env.COOKIES_YOUTUBE_B64);
 writeCookieFile("instagram", process.env.COOKIES_INSTAGRAM_B64);
 writeCookieFile("x", process.env.COOKIES_X_B64);
 
+// 플랫폼별 파일 경로. 반드시 해당 플랫폼에만 적용되며, 다른 플랫폼으로 새어나가지 않는다.
+function registerCookieFilePath(name, filePath) {
+  if (!filePath) return;
+  if (!fs.existsSync(filePath)) {
+    console.warn(`[cookies] ${name}: 파일을 찾을 수 없습니다: ${filePath}`);
+    return;
+  }
+  COOKIE_FILES[name] = filePath;
+  console.log(`[cookies] ${name} 쿠키 파일 등록: ${filePath}`);
+}
+
+registerCookieFilePath("youtube", process.env.YOUTUBE_COOKIES_FILE);
+registerCookieFilePath("instagram", process.env.INSTAGRAM_COOKIES_FILE);
+registerCookieFilePath("x", process.env.X_COOKIES_FILE);
+registerCookieFilePath("threads", process.env.THREADS_COOKIES_FILE);
+
+// 주의: YT_DLP_COOKIES_FILE은 "특정 플랫폼용이 없을 때 쓰는 진짜 공용 기본값"이다.
+// 특정 플랫폼(예: 유튜브)만을 위한 쿠키라면 위의 YOUTUBE_COOKIES_FILE처럼
+// 플랫폼 전용 변수를 쓸 것. 여기에 넣으면 지정 없는 모든 플랫폼에 적용된다.
 if (process.env.YT_DLP_COOKIES_FILE && fs.existsSync(process.env.YT_DLP_COOKIES_FILE)) {
   COOKIE_FILES.default = process.env.YT_DLP_COOKIES_FILE;
 }
