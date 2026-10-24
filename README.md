@@ -91,7 +91,8 @@ npm start
 
 | 봇이 보내는 메시지 | 실제 원인 | 조치 |
 |---|---|---|
-| YouTube가 서버 IP를 봇으로 판단했습니다 | 클라우드 IP 차단 | `COOKIES_YOUTUBE_B64` 설정. 또는 `EXTRACTOR_ARGS_YOUTUBE=youtube:player_client=tv` 시도 |
+| YouTube가 서버 IP를 봇으로 판단했습니다 | 오라클 등 데이터센터 IP 차단 | `sudo bash /opt/clipgrab/setup-warp.sh` 로 WARP 프록시 적용. 그래도 안 되면 `YOUTUBE_COOKIES_FILE` 추가 |
+| Instagram이 서버 IP의 비로그인 접근을 막았습니다 | 데이터센터 IP 비로그인 차단 | `setup-warp.sh` 적용. 그래도 안 되면 `INSTAGRAM_COOKIES_FILE` 추가 |
 | 로그인을 요구합니다 | Instagram/X는 대부분 로그인 필요 | `COOKIES_INSTAGRAM_B64` / `COOKIES_X_B64` 설정 |
 | 요청 제한에 걸렸습니다 | 429 | 5~10분 대기. `MAX_CONCURRENT=1` 유지 |
 | 서버 접근을 차단했습니다 | 403 | 쿠키 갱신. 쿠키는 며칠 단위로 만료됩니다 |

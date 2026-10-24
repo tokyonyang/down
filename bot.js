@@ -281,12 +281,31 @@ function extractorArgsFor(platform) {
   if (platform === "youtube") {
     // 데이터센터 IP에서 "Sign in to confirm you're not a bot"이 뜰 때
     // 클라이언트를 바꾸면 우회되는 경우가 있다. 상황에 따라 env로 덮어쓸 수 있다.
-    return process.env.EXTRACTOR_ARGS_YOUTUBE_DEFAULT || "youtube:player_client=default,tv";
+    // 예전엔 player_client=default,tv 를 강제했지만, 클라이언트 요구사항이 자주 바뀌어
+    // 오히려 실패를 유발한다. 기본은 yt-dlp 최신 기본값에 맡기고, 실패 시 아래 폴백을 쓴다.
+    return process.env.EXTRACTOR_ARGS_YOUTUBE_DEFAULT || null;
   }
   return null;
 }
 
-function baseArgs(platform) {
+// 플랫폼별 프록시. 오라클 등 데이터센터 IP는 YouTube/Instagram이 봇·비로그인으로 차단하므로
+// Cloudflare WARP(wireproxy) 같은 프록시로 우회한다. 예) PROXY_YOUTUBE=socks5://127.0.0.1:40000
+function proxyFor(platform) {
+  return process.env[`PROXY_${platform.toUpperCase()}`] || process.env.YT_DLP_PROXY || null;
+}
+
+// YouTube 봇 확인에 걸렸을 때 차례로 시도할 player_client 조합 (env로 덮어쓰기 가능, ; 로 구분)
+const YOUTUBE_FALLBACK_CLIENTS = (process.env.YOUTUBE_FALLBACK_CLIENTS || "tv_simply,web_safari;mweb;tv")
+  .split(";")
+  .map((v) => v.trim())
+  .filter(Boolean);
+
+function isBotCheckError(error) {
+  const l = String(error?.message || error).toLowerCase();
+  return l.includes("not a bot") || l.includes("sign in to confirm") || l.includes("po token");
+}
+
+function baseArgs(platform, { extractorOverride } = {}) {
   const args = [
     "--ignore-config",
     "--no-playlist",
@@ -311,7 +330,10 @@ function baseArgs(platform) {
   const cookies = cookiesFor(platform);
   if (cookies) args.push("--cookies", cookies);
 
-  const extractor = extractorArgsFor(platform);
+  const proxy = proxyFor(platform);
+  if (proxy) args.push("--proxy", proxy);
+
+  const extractor = extractorOverride || extractorArgsFor(platform);
   if (extractor) args.push("--extractor-args", extractor);
 
   return args;
@@ -356,9 +378,9 @@ async function readInfoJson(dir) {
   }
 }
 
-async function downloadWithYtDlp(url, platform, jobDir) {
+async function downloadWithYtDlp(url, platform, jobDir, opts = {}) {
   const args = [
-    ...baseArgs(platform),
+    ...baseArgs(platform, opts),
     "--match-filter", `duration<?${MAX_DURATION_SEC}`,
     "--max-filesize", `${DOWNLOAD_LIMIT_MB}m`,
     "-f", "bv*+ba/b",
@@ -384,6 +406,34 @@ async function downloadWithYtDlp(url, platform, jobDir) {
   const file = await findVideoFile(jobDir);
   if (!file) throw new Error("NO_OUTPUT: 다운로드된 영상 파일을 찾지 못했습니다.");
   return file;
+}
+
+/* ------------------------------------------------------------------ */
+/* YouTube 폴백 (봇 확인 시 다른 player_client로 재시도)                 */
+/* ------------------------------------------------------------------ */
+
+async function clearDir(dir) {
+  for (const name of await fsp.readdir(dir)) {
+    await fsp.rm(path.join(dir, name), { recursive: true, force: true });
+  }
+}
+
+async function youtubeClientFallback(url, jobDir, firstError, setStatus) {
+  let lastError = firstError;
+  for (const clients of YOUTUBE_FALLBACK_CLIENTS) {
+    console.warn(`YouTube 봇 확인 → player_client=${clients} 로 재시도`);
+    await setStatus("다른 방식으로 다시 시도 중입니다.");
+    await clearDir(jobDir);
+    try {
+      return await downloadWithYtDlp(url, "youtube", jobDir, {
+        extractorOverride: `youtube:player_client=${clients}`,
+      });
+    } catch (error) {
+      lastError = error;
+      if (!isBotCheckError(error)) break;
+    }
+  }
+  throw lastError;
 }
 
 /* ------------------------------------------------------------------ */
@@ -561,7 +611,11 @@ function classifyError(error) {
   if (l.includes("timeout")) return "제한 시간을 넘어 중단했습니다. 잠시 후 다시 시도해 주세요.";
 
   if (l.includes("sign in to confirm") || l.includes("confirm you") || l.includes("not a bot"))
-    return "YouTube가 서버 IP를 봇으로 판단했습니다. 쿠키(COOKIES_YOUTUBE_B64) 설정이 필요합니다.";
+    return proxyFor("youtube")
+      ? "YouTube가 프록시 IP도 봇으로 판단했습니다. YouTube 쿠키(YOUTUBE_COOKIES_FILE)를 추가하거나 WARP를 재연결해 주세요."
+      : "YouTube가 서버 IP를 봇으로 판단했습니다. setup-warp.sh로 프록시를 켜거나 YouTube 쿠키를 설정해 주세요.";
+  if (l.includes("empty media response"))
+    return "Instagram이 서버 IP의 비로그인 접근을 막았습니다. setup-warp.sh로 프록시를 켜거나 Instagram 쿠키를 설정해 주세요.";
   if (l.includes("login required") || l.includes("requires login") || l.includes("sign in") || l.includes("empty media response") || l.includes("rate-limit reached"))
     return "해당 플랫폼이 로그인을 요구합니다. 쿠키 설정 또는 쿠키 갱신이 필요합니다.";
   if (l.includes("429") || l.includes("too many requests") || l.includes("rate limit"))
@@ -681,6 +735,10 @@ bot.command("diag", async (ctx) => {
 
   const cookieList = Object.keys(COOKIE_FILES);
   lines.push(`쿠키: ${cookieList.length ? cookieList.join(", ") : "없음"}`);
+  const proxyLines = ["youtube", "instagram", "x", "threads"]
+    .map((p) => `${p}=${proxyFor(p) ? "on" : "off"}`)
+    .join(", ");
+  lines.push(`프록시: ${proxyLines}`);
   lines.push(`node: ${process.version}`);
   lines.push(`동시 처리: ${running}/${MAX_CONCURRENT} (대기 ${waiting.length})`);
   lines.push(`한도: ${TELEGRAM_LIMIT_MB}MB / ${Math.round(MAX_DURATION_SEC / 60)}분`);
@@ -710,7 +768,9 @@ async function handleOne(ctx, rawUrl) {
     try {
       filePath = await downloadWithYtDlp(url, platform, jobDir);
     } catch (error) {
-      if (platform === "threads") {
+      if (platform === "youtube" && isBotCheckError(error)) {
+        filePath = await youtubeClientFallback(url, jobDir, error, setStatus);
+      } else if (platform === "threads") {
         console.warn("Threads yt-dlp 실패, HTML 폴백 시도:", String(error.message).slice(0, 200));
         await setStatus("다른 방식으로 다시 시도 중입니다.");
         filePath = await threadsFallback(url, jobDir);
