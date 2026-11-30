@@ -1,0 +1,40 @@
+# 오라클 서버 관리 버튼: Actions 탭 → "서버 관리" → Run workflow
+# 필요한 Secrets: SSH_HOST (서버 IP), SSH_KEY (ssh-key.key 파일 내용 전체)
+name: 서버 관리
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 실행할 작업
+        type: choice
+        default: update
+        options:
+          - update   # GitHub 최신 코드 받고 재시작
+          - restart  # 봇과 WARP 프록시 재시작만
+          - status   # 실행 중인지 확인
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 서버에서 실행
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          ACTION: ${{ inputs.action }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id && chmod 600 ~/.ssh/id
+
+          # 공개 저장소라 실행 기록이 공개됨: 봇 로그(사용자 링크 등)는 출력하지 않는다
+          case "$ACTION" in
+            update)  CMD="set -o pipefail; sudo bash /opt/clipgrab/update.sh 2>&1 | sed -n '1,/▶ 재시작/p'" ;;
+            restart) CMD="sudo systemctl restart wireproxy clipgrab; sleep 3" ;;
+            status)  CMD="true" ;;
+          esac
+          CMD="$CMD; echo; for s in clipgrab wireproxy; do echo \"\$s: \$(systemctl is-active \$s)\"; done; systemctl is-active --quiet clipgrab"
+
+          ssh -i ~/.ssh/id -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 \
+            "ubuntu@$SSH_HOST" "$CMD"
