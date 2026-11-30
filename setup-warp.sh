@@ -61,15 +61,16 @@ Wants=network-online.target
 ExecStart=/usr/local/bin/wireproxy -c $WARP_DIR/wireproxy.conf
 Restart=always
 RestartSec=5
-DynamicUser=yes
 
 [Install]
 WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now wireproxy
-sleep 3
+systemctl enable wireproxy
+systemctl restart wireproxy
+# wireproxy가 포트를 열 때까지 최대 15초 대기
+for _ in $(seq 15); do (echo >/dev/tcp/127.0.0.1/40000) 2>/dev/null && break; sleep 1; done
 
 echo "▶ 프록시 확인"
 if curl -fsS --max-time 15 --socks5-hostname "$PROXY_ADDR" https://www.cloudflare.com/cdn-cgi/trace | grep -q "warp=on"; then
