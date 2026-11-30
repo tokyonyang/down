@@ -610,7 +610,7 @@ function classifyError(error) {
   if (l.includes("too_big")) return `압축해도 ${TELEGRAM_LIMIT_MB}MB 아래로 줄이지 못했습니다. 더 짧은 영상으로 시도해 주세요.`;
   if (l.includes("timeout")) return "제한 시간을 넘어 중단했습니다. 잠시 후 다시 시도해 주세요.";
 
-  if (l.includes("sign in to confirm") || l.includes("confirm you") || l.includes("not a bot"))
+  if (l.includes("sign in to confirm") || l.includes("not a bot"))
     return proxyFor("youtube")
       ? "YouTube가 프록시 IP도 봇으로 판단했습니다. YouTube 쿠키(YOUTUBE_COOKIES_FILE)를 추가하거나 WARP를 재연결해 주세요."
       : "YouTube가 서버 IP를 봇으로 판단했습니다. setup-warp.sh로 프록시를 켜거나 YouTube 쿠키를 설정해 주세요.";
